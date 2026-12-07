@@ -1212,7 +1212,7 @@ export default function App() {
                     Audit Reproduksibilitas &amp; Integritas Data
                   </span>
                   <h2 className="font-display text-lg sm:text-xl font-bold text-white mt-0.5">
-                    Verifikasi Komputasi Langsung vs Ketetapan Laporan
+                    Verifikasi Komputasi Langsung vs Ketetapan Paper
                   </h2>
                   <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
                     Halaman ini membuktikan bahwa seluruh angka evaluasi bukan teks statis, melainkan hasil eksekusi nyata algoritma Isolation Forest pada 10.287 baris log CeLOE (seed=42).
@@ -1247,7 +1247,7 @@ export default function App() {
                 <div className="gpu-card lg:col-span-2 rounded-2xl border border-slate-800 bg-[#0b1224] p-6 shadow-xl">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <h3 className="font-display text-base font-bold text-white">
-                      Uji Konsistensi Metrik (Ketetapan Makalah vs Live Server)
+                      Uji Konsistensi Metrik (Ketetapan Paper vs Live Server)
                     </h3>
                     <span className="text-[11px] font-mono text-emerald-400 bg-emerald-950/70 border border-emerald-500/30 px-2.5 py-1 rounded-md">
                       Komputasi: {valData.live_metrics.compute_time_ms} ms
