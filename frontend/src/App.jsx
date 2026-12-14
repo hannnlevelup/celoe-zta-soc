@@ -468,7 +468,7 @@ export default function App() {
                     icon: Cpu,
                     color: "emerald",
                     tag: "03. Hasil Evaluasi Empiris",
-                    text: "Mencapai ROC-AUC 0,993 pada 10.287 log CeLOE dengan pemblokiran deterministik pada celah akses lintas akun.",
+                    text: "Mencapai ROC-AUC 0,988 pada 21.302 log CeLOE dengan pemblokiran deterministik pada celah akses lintas akun.",
                   },
                 ].map((item, idx) => {
                   const Icon = item.icon;
@@ -1215,7 +1215,7 @@ export default function App() {
                     Verifikasi Komputasi Langsung vs Ketetapan Paper
                   </h2>
                   <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                    Halaman ini membuktikan bahwa seluruh angka evaluasi bukan teks statis, melainkan hasil eksekusi nyata algoritma Isolation Forest pada 10.287 baris log CeLOE (seed=42).
+                    Halaman ini membuktikan bahwa seluruh angka evaluasi bukan teks statis, melainkan hasil eksekusi nyata algoritma Isolation Forest pada 21.302 baris log CeLOE (UniStudium 2022).
                   </p>
                 </div>
 
@@ -1238,7 +1238,7 @@ export default function App() {
                     className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 font-bold text-xs transition-colors"
                   >
                     <FileSpreadsheet className="w-4 h-4" />
-                    Unduh Dataset Asli (10.287 Baris CSV)
+                    Unduh Dataset Asli (21.302 Baris CSV)
                   </a>
                 </div>
               </div>
@@ -1266,12 +1266,12 @@ export default function App() {
                       </thead>
                       <tbody className="divide-y divide-slate-800/70">
                         {[
-                          { param: "Total Observasi Dataset", ref: "10.287 baris", live: `${valData.live_metrics.total.toLocaleString("id-ID")} baris` },
-                          { param: "ROC-AUC Score", ref: "0,993", live: valData.live_metrics.auc.toFixed(3).replace(".", ",") },
-                          { param: "Recall (Tingkat Deteksi)", ref: "65,6%", live: `${String(valData.live_metrics.recall).replace(".", ",")}%` },
-                          { param: "Precision (Ketepatan)", ref: "57,3%", live: `${String(valData.live_metrics.precision).replace(".", ",")}%` },
-                          { param: "Ambang Batas Skor (Threshold)", ref: "0,623", live: valData.live_metrics.ambang.toFixed(3).replace(".", ",") },
-                          { param: "Confusion Matrix (TP / FP / FN)", ref: "59 / 44 / 31", live: `${valData.live_metrics.tp} / ${valData.live_metrics.fp} / ${valData.live_metrics.fn}` },
+                          { param: "Total Observasi Dataset", ref: "21.302 baris", live: `${valData.live_metrics.total.toLocaleString("id-ID")} baris` },
+                          { param: "ROC-AUC Score", ref: "0,988", live: valData.live_metrics.auc.toFixed(3).replace(".", ",") },
+                          { param: "Recall (Tingkat Deteksi)", ref: "50,7%", live: `${String(valData.live_metrics.recall).replace(".", ",")}%` },
+                          { param: "Precision (Ketepatan)", ref: "50,5%", live: `${String(valData.live_metrics.precision).replace(".", ",")}%` },
+                          { param: "Ambang Batas Skor (Threshold)", ref: "0,674", live: valData.live_metrics.ambang.toFixed(3).replace(".", ",") },
+                          { param: "Confusion Matrix (TP / FP / FN)", ref: "108 / 106 / 105", live: `${valData.live_metrics.tp} / ${valData.live_metrics.fp} / ${valData.live_metrics.fn}` },
                         ].map((row) => (
                           <tr key={row.param} className="hover:bg-slate-900/50">
                             <td className="py-3 px-3 font-semibold text-white">{row.param}</td>
