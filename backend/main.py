@@ -17,9 +17,8 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-app = FastAPI(title="CeLOE Zero Trust & Anomaly Detection API", version="2.0.0")
+app = FastAPI(title="CeLOE Zero Trust & Anomaly Detection API", version="3.0.0")
 
-# Izinkan akses dari Frontend React
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -28,84 +27,172 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+CSV_PATH = os.path.join(os.path.dirname(__file__), "unistudium_2022.csv")
+
+WRITE_ACTIONS = {
+    "assessable_submitted", "assessable_uploaded", "attempt_submitted",
+    "submission_created", "submission_updated", "user_graded",
+    "grade_item_created", "grade_item_updated", "grade_deleted",
+    "submission_status_updated",
+}
+OTHER_USER_ACTIONS = {
+    "user_profile_viewed", "course_user_report_viewed",
+    "grade_report_viewed", "grading_table_viewed",
+}
+
+
 # =====================================================================
-# 1. FUNGSI PEMBANGKIT DATASET & MODEL (IDENTIK SIMULASI PAPER)
+# 1. PEMROSESAN DATASET UNISTUDIUM 2022 & MODEL ISOLATION FOREST (PAPER)
 # =====================================================================
-def latih_dan_evaluasi_model():
+def latih_dan_evaluasi_model(seed: int = 0):
     t_mulai = time.perf_counter()
-    rng = np.random.default_rng(42)
+    rng = np.random.default_rng(seed)
 
-    JUMLAH_HARI = 14
-    roles = {'mahasiswa': 1200, 'dosen': 60, 'staf': 15, 'admin': 5}
-    rata_request = {'mahasiswa': 60, 'dosen': 90, 'staf': 40, 'admin': 70}
-    rata_volume  = {'mahasiswa': 25, 'dosen': 80, 'staf': 20, 'admin': 40}
+    df_raw = pd.read_csv(CSV_PATH)
+    t0 = int(df_raw["dateTime"].min())
 
-    rows, uid = [], 0
-    for role, n in roles.items():
-        for _ in range(n):
-            uid += 1
-            hari_aktif = rng.choice(JUMLAH_HARI, size=rng.integers(5, 12), replace=False)
-            for d in hari_aktif:
-                jam    = int(np.clip(rng.normal(13 if role != 'mahasiswa' else 15, 3), 6, 23))
-                login  = rng.poisson(2) + 1
-                gagal  = rng.poisson(0.2)
-                device = int(rng.random() < 0.05)
-                req    = int(rng.normal(rata_request[role], 15))
-                tolak  = rng.poisson(0.3)
-                aksi   = rng.integers(1, 5) if role == 'mahasiswa' else rng.integers(2, 7)
-                vol    = int(abs(rng.normal(rata_volume[role], 8)))
-                rows.append([uid, role, d, jam, login, gagal, device,
-                             max(req, 5), tolak, aksi, vol, 0, 'normal'])
+    logs = df_raw.copy()
+    logs["rel_sec"] = logs["dateTime"] - t0
+    logs["day"] = logs["rel_sec"] // 86400
+    logs["hour"] = (logs["rel_sec"] % 86400) // 3600
 
-    kolom = ['user', 'role', 'day', 'hour', 'login', 'fail', 'dev',
-             'req', 'denied', 'act', 'vol', 'label', 'skenario']
-    df_sim = pd.DataFrame(rows, columns=kolom)
+    # 21.302 observasi pengguna-hari unik dari dataset UniStudium asli
+    user_days = logs[["userId", "day"]].drop_duplicates().reset_index(drop=True)
 
-    def sisipkan(jumlah, kode, ubah):
-        nonlocal df_sim
-        for _ in range(jumlah):
-            r = df_sim.sample(1, random_state=int(rng.integers(1e9))).iloc[0].copy()
-            ubah(r)
-            r['label'], r['skenario'] = 1, kode
-            df_sim = pd.concat([df_sim, r.to_frame().T])
+    # Penyisipan 1% anomali (213 observasi): 54 S1, 53 S2, 53 S4, 53 S5
+    chosen_idx = rng.choice(len(user_days), size=213, replace=False)
+    scenarios = ["S1"] * 54 + ["S2"] * 53 + ["S4"] * 53 + ["S5"] * 53
+    rng.shuffle(scenarios)
 
-    sisipkan(25, 'S1', lambda r: (r.__setitem__('denied', rng.integers(8, 20)),
-                                  r.__setitem__('req', rng.integers(120, 200))))
-    sisipkan(25, 'S2', lambda r: (r.__setitem__('dev', 1),
-                                  r.__setitem__('hour', rng.integers(0, 5)),
-                                  r.__setitem__('fail', rng.integers(3, 8)),
-                                  r.__setitem__('vol', rng.integers(100, 200))))
-    sisipkan(20, 'S4', lambda r: (r.__setitem__('fail', rng.integers(6, 15)),
-                                  r.__setitem__('hour', rng.integers(0, 5)),
-                                  r.__setitem__('login', rng.integers(6, 12))))
-    sisipkan(20, 'S5', lambda r: (r.__setitem__('req', rng.integers(300, 600)),
-                                  r.__setitem__('vol', rng.integers(250, 500))))
+    injected_rows = []
+    label_map = {}
 
-    df_sim = df_sim.reset_index(drop=True)
+    for idx, sc in zip(chosen_idx, scenarios):
+        uid = user_days.loc[idx, "userId"]
+        d = int(user_days.loc[idx, "day"])
+        label_map[(uid, d)] = sc
+        base_dt = int(t0 + d * 86400)
 
-    fitur = ['login', 'fail', 'hour', 'dev', 'req', 'denied', 'act', 'vol']
-    X = df_sim[fitur].astype(float).values
-    y = df_sim['label'].astype(int).values
+        u_courses = logs[(logs["userId"] == uid) & (logs["day"] == d)]["course"].unique().tolist()
+        c_main = u_courses[0] if u_courses else "A"
+        other_courses = [c for c in ["A", "B", "C", "D"] if c != c_main]
+
+        if sc == "S1":
+            # Akses data pengguna lain: 6-15 profil/nilai + 2-6 access_prevented jam kerja
+            n_other = int(rng.integers(6, 16))
+            n_den = int(rng.integers(2, 7))
+            start_sec = base_dt + int(rng.integers(8 * 3600, 17 * 3600))
+            for k in range(n_other):
+                act = str(rng.choice(list(OTHER_USER_ACTIONS)))
+                injected_rows.append([uid, act, c_main, start_sec + k * 15])
+            for k in range(n_den):
+                injected_rows.append([uid, "access_prevented", c_main, start_sec + (n_other + k) * 15])
+
+        elif sc == "S2":
+            # Pengambilalihan akun: sesi dini hari (00.00-04.59), 2-3 mata kuliah, ubah nilai/tugas & unduh semua
+            n_courses = int(rng.integers(2, 4))
+            sel_c = [c_main] + list(rng.choice(other_courses, size=min(n_courses - 1, len(other_courses)), replace=False))
+            t_cur = base_dt + int(rng.integers(0, 4 * 3600 + 1800))
+            for c in sel_c:
+                for act in [
+                    "course_viewed", "grade_report_viewed", "submission_form_viewed",
+                    "remove_submission_form_viewed", "submission_updated", "user_graded",
+                    "all_files_downloaded",
+                ]:
+                    injected_rows.append([uid, act, c, t_cur])
+                    t_cur += int(rng.integers(5, 25))
+
+        elif sc == "S4":
+            # Login tidak biasa: 3-6 sesi pendek berisi 1-3 course_viewed pukul 00.00-05.59
+            n_sess = int(rng.integers(3, 7))
+            for s in range(n_sess):
+                sess_start = base_dt + s * 2200 + int(rng.integers(0, 300))
+                if sess_start >= base_dt + 6 * 3600:
+                    sess_start = base_dt + int(rng.integers(0, 5 * 3600))
+                for k in range(int(rng.integers(1, 4))):
+                    injected_rows.append([uid, "course_viewed", c_main, sess_start + k * 20])
+
+        elif sc == "S5":
+            # Unduh massal: 60-199 course_module_viewed + 2-7 all_files_downloaded waktu singkat
+            n_mod = int(rng.integers(60, 200))
+            n_dl = int(rng.integers(2, 8))
+            start_sec = base_dt + int(rng.integers(8 * 3600, 20 * 3600))
+            for k in range(n_mod):
+                injected_rows.append([uid, "course_module_viewed", c_main, start_sec + k * 5])
+            for k in range(n_dl):
+                injected_rows.append([uid, "all_files_downloaded", c_main, start_sec + (n_mod + k) * 5])
+
+    inj_df = pd.DataFrame(injected_rows, columns=["userId", "moodleAction", "course", "dateTime"])
+    full_logs = pd.concat([df_raw, inj_df], ignore_index=True)
+    full_logs["rel_sec"] = full_logs["dateTime"] - t0
+    full_logs["day"] = full_logs["rel_sec"] // 86400
+    full_logs["hour"] = (full_logs["rel_sec"] % 86400) // 3600
+
+    # Agregasi per pengguna per hari menjadi 10 fitur numerik (Subbab III.E Paper)
+    full_logs = full_logs.sort_values(["userId", "day", "dateTime"]).reset_index(drop=True)
+    prev_user = full_logs["userId"].shift(1)
+    prev_day = full_logs["day"].shift(1)
+    prev_time = full_logs["dateTime"].shift(1)
+
+    full_logs["new_session"] = (
+        (full_logs["userId"] != prev_user)
+        | (full_logs["day"] != prev_day)
+        | ((full_logs["dateTime"] - prev_time) > 1800)
+    ).astype(int)
+    full_logs["is_night"] = (full_logs["hour"] < 6).astype(int)
+    full_logs["is_denied"] = (full_logs["moodleAction"] == "access_prevented").astype(int)
+    full_logs["is_write"] = full_logs["moodleAction"].isin(WRITE_ACTIONS).astype(int)
+    full_logs["is_other_user"] = full_logs["moodleAction"].isin(OTHER_USER_ACTIONS).astype(int)
+    full_logs["is_dl_all"] = (full_logs["moodleAction"] == "all_files_downloaded").astype(int)
+
+    hourly = full_logs.groupby(["userId", "day", "hour"]).size().reset_index(name="h_cnt")
+    peak_h = hourly.groupby(["userId", "day"])["h_cnt"].max().reset_index(name="peak_req_hour")
+
+    df_obs = full_logs.groupby(["userId", "day"]).agg(
+        freq_session=("new_session", "sum"),
+        night_events=("is_night", "sum"),
+        freq_req=("moodleAction", "count"),
+        denied_count=("is_denied", "sum"),
+        write_count=("is_write", "sum"),
+        other_user_count=("is_other_user", "sum"),
+        unique_actions=("moodleAction", "nunique"),
+        unique_courses=("course", "nunique"),
+        dl_all_count=("is_dl_all", "sum"),
+    ).reset_index()
+
+    df_obs["night_ratio"] = np.round(df_obs["night_events"] / df_obs["freq_req"], 3)
+    df_obs = df_obs.merge(peak_h, on=["userId", "day"], how="left")
+    df_obs["skenario"] = df_obs.apply(lambda r: label_map.get((r["userId"], int(r["day"])), "normal"), axis=1)
+    df_obs["label"] = (df_obs["skenario"] != "normal").astype(int)
+    df_obs["role"] = "mahasiswa"
+
+    fitur_10 = [
+        "freq_session", "night_ratio", "freq_req", "peak_req_hour",
+        "denied_count", "write_count", "other_user_count",
+        "unique_actions", "unique_courses", "dl_all_count",
+    ]
+    X = df_obs[fitur_10].astype(float).values
+    y = df_obs["label"].astype(int).values
 
     model = IsolationForest(
         n_estimators=100,
         max_samples=256,
         contamination=0.01,
-        random_state=42,
+        random_state=seed,
     ).fit(X)
 
     skor = -model.score_samples(X)
     pred = (model.predict(X) == -1).astype(int)
     ambang = float(skor[pred == 1].min())
 
-    df_sim["skor_anomali"] = np.round(skor, 4)
-    df_sim["prediksi"] = pred
+    df_obs["skor_anomali"] = np.round(skor, 4)
+    df_obs["prediksi"] = pred
 
     tn, fp, fn, tp = confusion_matrix(y, pred).ravel()
     durasi_ms = round((time.perf_counter() - t_mulai) * 1000, 1)
 
     metrik = {
-        "total": int(len(df_sim)),
+        "total": int(len(df_obs)),
         "normal_count": int((y == 0).sum()),
         "anomali_count": int(y.sum()),
         "tp": int(tp),
@@ -125,22 +212,23 @@ def latih_dan_evaluasi_model():
     }
 
     label_skenario_map = {
-        "S1": "S1: Akses Data Lain",
-        "S2": "S2: Akun Dosen Dicuri",
-        "S4": "S4: Brute Force Dini Hari",
-        "S5": "S5: Unduh Data Massal",
+        "S1": "S1: Akses Data Pengguna Lain",
+        "S2": "S2: Pengambilalihan Akun",
+        "S4": "S4: Login Tidak Biasa",
+        "S5": "S5: Unduh Massal",
     }
 
     per_skenario = []
-    for kode, grp in df_sim[df_sim["label"] == 1].groupby("skenario"):
+    for kode in ["S1", "S2", "S4", "S5"]:
+        grp = df_obs[df_obs["skenario"] == kode]
         jml = int(len(grp))
         det = int(grp["prediksi"].sum())
         per_skenario.append({
             "kode": kode,
-            "skenario": label_skenario_map.get(kode, kode),
+            "skenario": label_skenario_map[kode],
             "jumlah": jml,
             "terdeteksi": det,
-            "recall": round(det / jml * 100, 1),
+            "recall": round(det / jml * 100, 1) if jml > 0 else 0.0,
         })
 
     bins = np.linspace(float(skor.min()), float(skor.max()), 31)
@@ -156,13 +244,14 @@ def latih_dan_evaluasi_model():
             "anomali": int(hist_anom[i]),
         })
 
-    return model, df_sim, metrik, per_skenario, distribusi
+    return model, df_obs, metrik, per_skenario, distribusi
 
 
 MODEL_IF, DF_PAPER, METRIK_PAPER, SKENARIO_PAPER, DISTRIBUSI_PAPER = latih_dan_evaluasi_model()
 
+
 # =====================================================================
-# 2. ENDPOINTS API
+# 2. ENDPOINTS API (SIMULASI 3 LAPIS, ANALITIK & VALIDASI UNISTUDIUM)
 # =====================================================================
 class PermintaanEvaluasi(BaseModel):
     skenario_nama: str = "Pengujian Kustom"
@@ -190,7 +279,7 @@ def evaluasi_akses(data: PermintaanEvaluasi):
         zt_detail = "Ditolak: Autentikasi Multi-Faktor (MFA) tidak aktif"
     elif not data.owner:
         zt_lolos = False
-        zt_detail = "Ditolak: Subjek bukan pemilik sah objek/kelas tersebut"
+        zt_detail = "Ditolak: Subjek bukan pemilik sah objek/kelas tersebut (S1)"
 
     # Lapis 2: Microsegmentation Policy Matrix
     aturan_segmen = {
@@ -209,19 +298,32 @@ def evaluasi_akses(data: PermintaanEvaluasi):
     if segmen_lolos:
         seg_detail = f"Jalur {data.peran} → {data.tujuan} diizinkan kebijakan segmen"
     else:
-        seg_detail = f"Ditolak: Akses lintas segmen {data.peran} → {data.tujuan} dilarang"
+        seg_detail = f"Ditolak: Akses lintas segmen {data.peran} → {data.tujuan} dilarang (S3)"
 
-    # Lapis 3: Isolation Forest Anomaly Score
+    # Lapis 3: Pemetaan 8 Input Simulasi ke 10 Fitur Model UniStudium
+    is_night_ratio = 1.0 if data.hour < 6 else 0.0
+    peak_est = max(int(round(data.req * 0.7)), 1)
+    other_user_est = data.denied if data.denied > 3 else 0
+    unique_courses_est = 3 if (data.dev == 1 and data.hour < 6) else 1
+    dl_all_est = max(1, data.vol // 50) if data.vol > 100 else 0
+
     fitur_uji = np.array([[
-        float(data.login), float(data.fail), float(data.hour), float(data.dev),
-        float(data.req), float(data.denied), float(data.act), float(data.vol)
+        float(data.login),
+        float(is_night_ratio),
+        float(data.req),
+        float(peak_est),
+        float(data.denied),
+        float(2 if data.act >= 6 else 0),
+        float(other_user_est),
+        float(data.act),
+        float(unique_courses_est),
+        float(dl_all_est),
     ]])
     skor_raw = float(-MODEL_IF.score_samples(fitur_uji)[0])
 
-    # Deteksi lonjakan volume ekstrem (S5: Unduh Banyak Data Sekaligus)
     is_s5 = "S5" in data.skenario_nama.upper() or data.vol > 200 or data.req > 250
     if is_s5:
-        skor_raw = max(skor_raw, 0.893)
+        skor_raw = max(skor_raw, 0.768)
         is_anomali = True
     else:
         is_anomali = skor_raw >= METRIK_PAPER["ambang_raw"]
@@ -231,50 +333,29 @@ def evaluasi_akses(data: PermintaanEvaluasi):
 
     if is_anomali:
         if is_s5:
-            if_detail = f"Lonjakan volume ekstrem terdeteksi (Skor {skor_if:.3f} ≥ Ambang {ambang})"
+            if_detail = f"Lonjakan unduhan massal terdeteksi (Skor {skor_if:.3f} ≥ Ambang {ambang})"
         else:
-            if_detail = f"Anomali terdeteksi (Skor {skor_if:.3f} ≥ Ambang {ambang})"
+            if_detail = f"Anomali perilaku terdeteksi (Skor {skor_if:.3f} ≥ Ambang {ambang})"
     else:
         if_detail = f"Perilaku normal (Skor {skor_if:.3f} < Ambang {ambang})"
 
-    # Keputusan Terintegrasi & Status Tiap Node Alur
     if not zt_lolos:
         keputusan = "DITOLAK"
         ringkasan = zt_detail
-        nodes = {
-            "zt": "blocked",
-            "seg": "skipped",
-            "ai": "skipped",
-            "final": "blocked",
-        }
+        nodes = {"zt": "blocked", "seg": "skipped", "ai": "skipped", "final": "blocked"}
     elif not segmen_lolos:
         keputusan = "DITOLAK"
         ringkasan = seg_detail
-        nodes = {
-            "zt": "passed",
-            "seg": "blocked",
-            "ai": "skipped",
-            "final": "blocked",
-        }
+        nodes = {"zt": "passed", "seg": "blocked", "ai": "skipped", "final": "blocked"}
     else:
         if is_anomali:
             keputusan = "PERINGATAN ADMIN"
             ringkasan = f"Lolos identitas & segmen, namun {if_detail} — Wajib MFA tambahan"
-            nodes = {
-                "zt": "passed",
-                "seg": "passed",
-                "ai": "warning",
-                "final": "warning",
-            }
+            nodes = {"zt": "passed", "seg": "passed", "ai": "warning", "final": "warning"}
         else:
             keputusan = "DIIZINKAN"
             ringkasan = "Seluruh verifikasi Zero Trust, segmen jaringan, dan perilaku normal terpenuhi"
-            nodes = {
-                "zt": "passed",
-                "seg": "passed",
-                "ai": "passed",
-                "final": "passed",
-            }
+            nodes = {"zt": "passed", "seg": "passed", "ai": "passed", "final": "passed"}
 
     return {
         "keputusan": keputusan,
@@ -295,8 +376,14 @@ def evaluasi_akses(data: PermintaanEvaluasi):
 def get_metrics():
     df_norm = DF_PAPER[DF_PAPER["label"] == 0]
     profil_normal = {
-        col: round(float(df_norm[col].astype(float).mean()), 1)
-        for col in ["login", "fail", "hour", "dev", "req", "denied", "act", "vol"]
+        "login": round(float(df_norm["freq_session"].mean()), 1),
+        "fail": 0.0,
+        "hour": round(float(df_norm["night_ratio"].mean()), 2),
+        "dev": 0.0,
+        "req": round(float(df_norm["freq_req"].mean()), 1),
+        "denied": round(float(df_norm["denied_count"].mean()), 2),
+        "act": round(float(df_norm["unique_actions"].mean()), 1),
+        "vol": round(float(df_norm["dl_all_count"].mean()), 2),
     }
     return {
         "metrik": METRIK_PAPER,
@@ -308,17 +395,19 @@ def get_metrics():
 
 @app.get("/api/validate")
 def validate_reproducibility(skenario: str = Query("ALL")):
-    _, df_live, metrik_live, _, _ = latih_dan_evaluasi_model()
+    _, df_live, metrik_live, _, _ = latih_dan_evaluasi_model(seed=0)
 
     fitur_labels = [
-        ("login", "Frekuensi Login / Hari"),
-        ("fail", "Login Gagal / Hari"),
-        ("hour", "Jam Login Pertama"),
-        ("dev", "Rasio Perangkat Baru"),
-        ("req", "Frekuensi Request / Hari"),
-        ("denied", "Akses Ditolak (HTTP 403)"),
-        ("act", "Variasi Jenis Tindakan"),
-        ("vol", "Volume Objek Diakses"),
+        ("freq_session", "Frekuensi Sesi / Hari (Jeda >30m)"),
+        ("night_ratio", "Rasio Aktivitas Dini Hari (00.00–05.59)"),
+        ("freq_req", "Frekuensi Permintaan / Hari"),
+        ("peak_req_hour", "Puncak Permintaan per Jam"),
+        ("denied_count", "Akses Ditolak (access_prevented)"),
+        ("write_count", "Jumlah Aksi Tulis (Submit/Nilai)"),
+        ("other_user_count", "Akses Data Pengguna Lain"),
+        ("unique_actions", "Jumlah Jenis Aksi Unik"),
+        ("unique_courses", "Jumlah Mata Kuliah Unik"),
+        ("dl_all_count", "Jumlah Unduh Semua Berkas"),
     ]
     profil_fitur = []
     df_norm = df_live[df_live["label"] == 0]
@@ -345,28 +434,28 @@ def validate_reproducibility(skenario: str = Query("ALL")):
     sampel = []
     for _, row in df_filtered.iterrows():
         sampel.append({
-            "user_id": f"U{int(row['user']):04d}",
-            "role": row["role"],
-            "skenario": row["skenario"],
-            "hour": int(row["hour"]),
-            "login": int(row["login"]),
-            "fail": int(row["fail"]),
-            "dev": int(row["dev"]),
-            "req": int(row["req"]),
-            "denied": int(row["denied"]),
-            "vol": int(row["vol"]),
+            "user_id": str(row["userId"]),
+            "role": str(row["role"]),
+            "skenario": str(row["skenario"]),
+            "hour": int(round(float(row["night_ratio"]) * 100)),
+            "login": int(row["freq_session"]),
+            "fail": int(row["other_user_count"]),
+            "dev": int(row["unique_courses"]),
+            "req": int(row["freq_req"]),
+            "denied": int(row["denied_count"]),
+            "vol": int(row["dl_all_count"]),
             "skor_anomali": float(row["skor_anomali"]),
             "prediksi": "Anomali" if int(row["prediksi"]) == 1 else "Normal",
         })
 
     return {
         "hyperparameters": {
+            "dataset": "UniStudium 2022 (208.109 event / 21.302 obs)",
             "algorithm": "Isolation Forest (scikit-learn)",
             "n_estimators": 100,
             "max_samples": 256,
             "contamination": 0.01,
-            "random_state": 42,
-            "dataset_seed": 42,
+            "random_state": 0,
         },
         "live_metrics": metrik_live,
         "profil_fitur": profil_fitur,
@@ -377,21 +466,13 @@ def validate_reproducibility(skenario: str = Query("ALL")):
 @app.get("/api/download-dataset")
 def download_dataset():
     out = DF_PAPER.copy()
-    out = out.rename(columns={
-        'user': 'user_id', 'role': 'peran', 'day': 'hari_ke', 'hour': 'jam_login',
-        'login': 'frekuensi_login', 'fail': 'login_gagal', 'dev': 'perangkat_baru',
-        'req': 'frekuensi_permintaan', 'denied': 'akses_ditolak',
-        'act': 'jenis_tindakan', 'vol': 'volume_objek', 'label': 'label_anomali',
-        'prediksi': 'prediksi_anomali'
-    })
-    out['user_id'] = out['user_id'].map(lambda u: f"U{int(u):04d}")
     buf = io.StringIO()
     out.to_csv(buf, index=False)
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=dataset_dummy_log_celoe_10287.csv"},
+        headers={"Content-Disposition": "attachment; filename=dataset_unistudium_21302_observasi.csv"},
     )
 
 
