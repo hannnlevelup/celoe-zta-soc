@@ -114,7 +114,7 @@ const PRESETS = [
     vol: 15,
   },
   {
-    nama: "S4: Login Gagal Berulang (Dini Hari)",
+    nama: "S4: Login Tidak Biasa (Dini Hari)",
     badge: "Serangan S4",
     penjelasan:
       "Serangan tebak kata sandi (brute force) berulang kali pada dini hari tanpa verifikasi MFA yang valid. Diblokir seketika di Lapis 1 Zero Trust.",
@@ -468,7 +468,7 @@ export default function App() {
                     icon: Cpu,
                     color: "emerald",
                     tag: "03. Hasil Evaluasi Empiris",
-                    text: "Mencapai ROC-AUC 0,988 pada 21.302 log CeLOE dengan pemblokiran deterministik pada celah akses lintas akun.",
+                    text: "Mencapai ROC-AUC 0,988 pada 21.302 observasi UniStudium dengan pemblokiran deterministik pada celah akses lintas akun.",
                   },
                 ].map((item, idx) => {
                   const Icon = item.icon;
@@ -1053,9 +1053,9 @@ export default function App() {
             >
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 {[
-                  { label: "Total Observasi Log", val: `${metricsData.metrik.total.toLocaleString("id-ID")} Data`, sub: "21.089 Normal • 90 Anomali" },
+                  { label: "Total Observasi Log", val: `${metricsData.metrik.total.toLocaleString("id-ID")} Data`, sub: "21.089 Normal • 213 Anomali" },
                   { label: "Skor Pemisahan (AUC)", val: metricsData.metrik.auc.toFixed(3).replace(".", ","), sub: "Kapasitas diskriminasi model" },
-                  { label: "Tingkat Deteksi (Recall)", val: `${String(metricsData.metrik.recall).replace(".", ",")}%`, sub: "59 dari 90 serangan terdeteksi" },
+                  { label: "Tingkat Deteksi (Recall)", val: `${String(metricsData.metrik.recall).replace(".", ",")}%`, sub: "108 dari 213 serangan terdeteksi" },
                   { label: "Ketepatan (Precision)", val: `${String(metricsData.metrik.precision).replace(".", ",")}%`, sub: `FPR rendah: ${metricsData.metrik.fpr}%` },
                   { label: "Ambang Batas Skor (s)", val: metricsData.metrik.ambang.toFixed(3).replace(".", ","), sub: "Batas keputusan anomali" },
                 ].map((m, idx) => (
@@ -1080,7 +1080,7 @@ export default function App() {
                     Grafik 1: Persentase Deteksi (Recall) per Skenario Ancaman
                   </h3>
                   <p className="text-xs text-slate-400 mb-4">
-                    Menunjukkan mengapa S1 (Recall 20%) wajib ditutup oleh lapisan Zero Trust.
+                    Menunjukkan mengapa S1 (Recall 16,7%) wajib ditutup oleh lapisan Zero Trust.
                   </p>
                   <div className="h-64">
                     <ResponsiveContainer width="100%" height="100%">
@@ -1106,7 +1106,7 @@ export default function App() {
                     Grafik 2: Sebaran Skor Normal vs Anomali (Ambang {metricsData.metrik.ambang})
                   </h3>
                   <p className="text-xs text-slate-400 mb-4">
-                    Biru: aktivitas normal (21.089) • Merah: serangan sisipan (90).
+                    Biru: aktivitas normal (21.089) • Merah: serangan sisipan (213).
                   </p>
                   <div className="h-64">
                     <ResponsiveContainer width="100%" height="100%">
@@ -1215,7 +1215,7 @@ export default function App() {
                     Verifikasi Komputasi Langsung vs Ketetapan Paper
                   </h2>
                   <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                    Halaman ini membuktikan bahwa seluruh angka evaluasi bukan teks statis, melainkan hasil eksekusi nyata algoritma Isolation Forest pada 21.302 baris log CeLOE (UniStudium 2022).
+                    Halaman ini membuktikan bahwa seluruh angka evaluasi bukan teks statis, melainkan hasil eksekusi nyata algoritma Isolation Forest pada 21.302 observasi log Moodle (UniStudium 2022) (UniStudium 2022).
                   </p>
                 </div>
 
@@ -1309,7 +1309,7 @@ export default function App() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                   <div>
                     <h3 className="font-display text-base font-bold text-white">
-                      Penjelajah Sampel Dataset Log CeLOE
+                      Penjelajah Sampel Dataset UniStudium 2022
                     </h3>
                     <p className="text-xs text-slate-400">
                       Filter baris data aktual untuk membandingkan karakteristik perilaku normal vs skenario serangan S1–S5.
