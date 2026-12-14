@@ -311,7 +311,7 @@ export default function App() {
     };
   };
 
-  // Data perbandingan 8 fitur (Normal CeLOE vs Input Aktif)
+  // Data perbandingan 10 fitur (Normal CeLOE vs Input Aktif)
   const normRef = metricsData?.profil_normal || {
     login: 3.0,
     fail: 0.2,
@@ -684,7 +684,7 @@ export default function App() {
                         <Legend wrapperStyle={{ fontSize: "11px" }} />
                         <Bar
                           dataKey="normal"
-                          name="Rata-Rata Normal (10.197 Log)"
+                          name="Rata-Rata Normal (21.089 Log)"
                           fill="#38bdf8"
                           radius={[4, 4, 0, 0]}
                           animationDuration={500}
@@ -770,7 +770,7 @@ export default function App() {
                       title: "Deteksi Anomali Perilaku",
                       icon: BrainCircuit,
                       status: hasilEval?.nodes?.ai,
-                      desc: hasilEval?.details?.ai || "Menghitung skor anomali s(x,n) dari 8 fitur aktivitas.",
+                      desc: hasilEval?.details?.ai || "Menghitung skor anomali s(x,n) dari 10 fitur aktivitas.",
                     },
                     {
                       step: "KEPUTUSAN GATEWAY",
@@ -1053,7 +1053,7 @@ export default function App() {
             >
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 {[
-                  { label: "Total Observasi Log", val: `${metricsData.metrik.total.toLocaleString("id-ID")} Data`, sub: "10.197 Normal • 90 Anomali" },
+                  { label: "Total Observasi Log", val: `${metricsData.metrik.total.toLocaleString("id-ID")} Data`, sub: "21.089 Normal • 90 Anomali" },
                   { label: "Skor Pemisahan (AUC)", val: metricsData.metrik.auc.toFixed(3).replace(".", ","), sub: "Kapasitas diskriminasi model" },
                   { label: "Tingkat Deteksi (Recall)", val: `${String(metricsData.metrik.recall).replace(".", ",")}%`, sub: "59 dari 90 serangan terdeteksi" },
                   { label: "Ketepatan (Precision)", val: `${String(metricsData.metrik.precision).replace(".", ",")}%`, sub: `FPR rendah: ${metricsData.metrik.fpr}%` },
@@ -1106,7 +1106,7 @@ export default function App() {
                     Grafik 2: Sebaran Skor Normal vs Anomali (Ambang {metricsData.metrik.ambang})
                   </h3>
                   <p className="text-xs text-slate-400 mb-4">
-                    Biru: aktivitas normal (10.197) • Merah: serangan sisipan (90).
+                    Biru: aktivitas normal (21.089) • Merah: serangan sisipan (90).
                   </p>
                   <div className="h-64">
                     <ResponsiveContainer width="100%" height="100%">
@@ -1146,7 +1146,7 @@ export default function App() {
                         <td className="py-3 px-3 font-mono text-rose-400">FN = {metricsData.metrik.fn}</td>
                       </tr>
                       <tr>
-                        <td className="py-3 px-3 font-semibold text-white">Aktual Normal (10.197)</td>
+                        <td className="py-3 px-3 font-semibold text-white">Aktual Normal (21.089)</td>
                         <td className="py-3 px-3 font-mono text-amber-400">FP = {metricsData.metrik.fp}</td>
                         <td className="py-3 px-3 font-mono text-sky-400 font-bold">
                           TN = {metricsData.metrik.tn.toLocaleString("id-ID")}
